@@ -1007,6 +1007,23 @@ func TestChatCompletionsEndpointSpec_RedactSensitiveInfoFromRequest(t *testing.T
 		require.Contains(t, redacted.Messages[0].OfAssistant.ToolCalls[0].Function.Arguments, "[REDACTED LENGTH=")
 	})
 
+	t.Run("redact_assistant_reasoning", func(t *testing.T) {
+		const reasoning = `"prior assistant reasoning"`
+		req := &openai.ChatCompletionRequest{
+			Messages: []openai.ChatCompletionMessageParamUnion{
+				{OfAssistant: &openai.ChatCompletionAssistantMessageParam{
+					Role:             "assistant",
+					Content:          openai.StringOrAssistantRoleContentUnion{Value: "answer"},
+					ReasoningContent: json.RawMessage(reasoning),
+				}},
+			},
+		}
+		redacted, err := spec.RedactSensitiveInfoFromRequest(req)
+		require.NoError(t, err)
+		require.Empty(t, redacted.Messages[0].OfAssistant.ReasoningContent)
+		require.Equal(t, reasoning, string(req.Messages[0].OfAssistant.ReasoningContent))
+	})
+
 	t.Run("redact_tools", func(t *testing.T) {
 		req := &openai.ChatCompletionRequest{
 			Model: "gpt-4o",

@@ -1552,7 +1552,7 @@ type ChatCompletionResponseChoiceMessage struct {
 	ReasoningContent *ReasoningContentUnion `json:"reasoning_content,omitempty"`
 
 	// Reasoning is an alias of ReasoningContent emitted as a plain string by some OpenAI-compatible
-	// backends, notably vLLM (>= v0.30.0) which renamed reasoning_content to reasoning, and OpenRouter.
+	// backends, including OpenRouter and vLLM, which stopped emitting reasoning_content in v0.16.0.
 	// When both are populated, ReasoningContent takes precedence.
 	Reasoning *string `json:"reasoning,omitempty"`
 
@@ -1738,7 +1738,7 @@ type ChatCompletionResponseChunkChoiceDelta struct {
 	// ReasoningContent serializes as a plain string; see StreamReasoningContent.
 	ReasoningContent *StreamReasoningContent `json:"reasoning_content,omitempty"`
 	// Reasoning is an alias of ReasoningContent emitted as a plain string by some OpenAI-compatible
-	// backends, notably vLLM (>= v0.30.0) which renamed reasoning_content to reasoning.
+	// backends, including vLLM, which stopped emitting reasoning_content in v0.16.0.
 	// When both are populated, ReasoningContent takes precedence.
 	Reasoning *string `json:"reasoning,omitempty"`
 	// ThinkingBlocks carries provider-specific reasoning metadata (signatures, redacted
