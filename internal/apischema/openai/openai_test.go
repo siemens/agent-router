@@ -516,6 +516,36 @@ func TestModelListMarshal(t *testing.T) {
 	require.Equal(t, time.Time(model.Created).Unix(), time.Time(out.Data[0].Created).Unix())
 }
 
+func TestChatCompletionAssistantReasoningContent(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+	}{
+		{name: "string", value: `"prior \u0074hought"`},
+		{name: "Anthropic response object", value: `{"reasoningContent":{"reasoningText":{"text":"prior thought","signature":"signed"}}}`},
+		{name: "array", value: `["ignored"]`},
+		{name: "null", value: `null`},
+		{name: "absent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			field := ""
+			if tc.value != "" {
+				field = `,"reasoning_content":` + tc.value
+			}
+			raw := `{"role":"assistant","content":"answer"` + field + `}`
+			var message ChatCompletionMessageParamUnion
+			require.NoError(t, json.Unmarshal([]byte(raw), &message))
+			require.NotNil(t, message.OfAssistant)
+			require.Equal(t, "answer", message.OfAssistant.Content.Value)
+			require.Equal(t, tc.value, string(message.OfAssistant.ReasoningContent))
+
+			wire, err := json.Marshal(message)
+			require.NoError(t, err)
+			require.JSONEq(t, raw, string(wire))
+		})
+	}
+}
+
 func TestChatCompletionMessageParamUnionMarshal(t *testing.T) {
 	testCases := []struct {
 		name     string
