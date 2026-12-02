@@ -6,6 +6,7 @@
 package json // nolint: revive
 
 import (
+	stdjson "encoding/json" // nolint: depguard
 	"testing"
 
 	sonicjson "github.com/bytedance/sonic" // nolint: depguard
@@ -20,6 +21,8 @@ var (
 	Unmarshal = config.Unmarshal
 	// Marshal is equivalent to encoding/json.Marshal.
 	Marshal = config.Marshal
+	// MarshalSorted is like Marshal but writes map keys in sorted order.
+	MarshalSorted = sonicjson.ConfigStd.Marshal
 	// NewEncoder is equivalent to encoding/json.NewEncoder.
 	NewEncoder = config.NewEncoder
 	// NewDecoder is equivalent to encoding/json.NewDecoder.
@@ -36,6 +39,8 @@ var (
 )
 
 type (
+	// Number is the type returned by a decoder with UseNumber enabled.
+	Number = stdjson.Number
 	// RawMessage is equivalent to encoding/json.RawMessage.
 	RawMessage = sonicjson.NoCopyRawMessage
 	// Marshaler is the function signature of encoding/json.Marshal.
