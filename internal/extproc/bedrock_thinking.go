@@ -12,13 +12,11 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-func omitAdaptiveBedrockThinking(body []byte, path string) ([]byte, error) {
+func normalizeBedrockThinking(body []byte, path string) ([]byte, error) {
 	path, _, _ = strings.Cut(path, "?")
 	if !strings.HasSuffix(path, "/chat/completions") || gjson.GetBytes(body, "thinking.type").String() != "adaptive" {
 		return nil, nil
 	}
-	// Let the backend use its default. Bare enabled thinking has no token budget
-	// and newer Claude models reject enabled even with a budget.
-	// https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
-	return sjson.DeleteBytes(body, "thinking")
+	// Bedrock's OpenAI-compatible Chat Completions API accepts enabled without a budget.
+	return sjson.SetRawBytes(body, "thinking", []byte(`{"type":"enabled"}`))
 }
