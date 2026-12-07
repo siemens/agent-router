@@ -21,10 +21,12 @@ import (
 
 func TestBedrockThinkingOnChatCompletions(t *testing.T) {
 	const (
-		adaptive = `{"type":"adaptive","display":"summarized"}`
-		enabled  = `{"type":"enabled","budget_tokens":4096}`
-		disabled = `{"type":"disabled"}`
-		runtime  = "bedrock-runtime.us-east-1.amazonaws.com"
+		adaptive   = `{"type":"adaptive","display":"summarized"}`
+		enabled    = `{"type":"enabled"}`
+		withBudget = `{"type":"enabled","budget_tokens":4096}`
+		disabled   = `{"type":"disabled"}`
+		runtime    = "bedrock-runtime.us-east-1.amazonaws.com"
+		mantle     = "bedrock-mantle.us-east-1.api.aws"
 	)
 	chat := NewFactory(&mockMetricsFactory{}, tracingapi.NoopChatCompletionTracer{}, endpointspec.ChatCompletionsEndpointSpec{})
 	messages := NewFactory(&mockMetricsFactory{}, tracingapi.NoopMessageTracer{}, endpointspec.MessagesEndpointSpec{})
@@ -35,12 +37,13 @@ func TestBedrockThinkingOnChatCompletions(t *testing.T) {
 		thinking, wantThinking string
 		wantReplace            bool
 	}{
-		{"AWSOpenAI Messages", "/v1/messages", "", filterapi.APISchemaAWSOpenAI, messages, adaptive, "", true},
-		{"AWSOpenAI Chat Completions", "/v1/chat/completions", "", filterapi.APISchemaAWSOpenAI, chat, adaptive, "", true},
-		{"Bedrock host with OpenAI schema", "/v1/messages", runtime, filterapi.APISchemaOpenAI, messages, adaptive, "", true},
+		{"AWSOpenAI Messages", "/v1/messages", "", filterapi.APISchemaAWSOpenAI, messages, adaptive, enabled, true},
+		{"AWSOpenAI Chat Completions", "/v1/chat/completions", "", filterapi.APISchemaAWSOpenAI, chat, adaptive, enabled, true},
+		{"Runtime host with OpenAI schema", "/v1/messages", runtime, filterapi.APISchemaOpenAI, messages, adaptive, enabled, true},
+		{"Mantle host with OpenAI schema", "/v1/messages", mantle, filterapi.APISchemaOpenAI, messages, adaptive, enabled, true},
 		{"Bedrock host without replacement", "/v1/chat/completions", runtime, filterapi.APISchemaOpenAI, chat, adaptive, "", false},
 		{"generic OpenAI", "/v1/messages", "example.org", filterapi.APISchemaOpenAI, messages, adaptive, `{"type":"adaptive"}`, true},
-		{"explicit budget", "/v1/messages", "", filterapi.APISchemaAWSOpenAI, messages, enabled, enabled, true},
+		{"explicit budget", "/v1/messages", "", filterapi.APISchemaAWSOpenAI, messages, withBudget, withBudget, true},
 		{"disabled", "/v1/messages", "", filterapi.APISchemaAWSOpenAI, messages, disabled, disabled, true},
 		{"unset", "/v1/messages", "", filterapi.APISchemaAWSOpenAI, messages, "", "", true},
 	} {
