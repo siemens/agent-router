@@ -418,17 +418,18 @@ func TestAnthropicSystemPromptToText(t *testing.T) {
 			expected: "You are \nvery helpful.",
 		},
 		{
-			name: "empty text blocks ignored",
+			name: "blank text blocks ignored and existing newlines preserved",
 			system: &anthropic.SystemPrompt{
 				Texts: []anthropic.TextBlockParam{
 					{},
-					{Text: "Return JSON"},
-					{},
+					{Text: "Return JSON\n"},
+					{Text: " \t "},
 					{Text: "Do not explain"},
+					{Text: "\nUse double quotes"},
 					{},
 				},
 			},
-			expected: "Return JSON\nDo not explain",
+			expected: "Return JSON\nDo not explain\nUse double quotes",
 		},
 		{
 			name:     "empty system prompt",
