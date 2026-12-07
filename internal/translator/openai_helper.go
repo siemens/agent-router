@@ -353,14 +353,17 @@ func toolResultToText(tr *anthropic.ToolResultBlockParam) string {
 }
 
 // anthropicSystemPromptToText extracts a plain string from an Anthropic system prompt,
-// separating non-empty text blocks with newlines if the prompt is in array form.
+// separating non-blank text blocks with newlines if the prompt is in array form.
 func anthropicSystemPromptToText(s *anthropic.SystemPrompt) string {
 	if s.Text != "" {
 		return s.Text
 	}
 	var sb strings.Builder
 	for _, t := range s.Texts {
-		if sb.Len() > 0 && t.Text != "" {
+		if strings.TrimSpace(t.Text) == "" {
+			continue
+		}
+		if sb.Len() > 0 && !strings.HasSuffix(sb.String(), "\n") && !strings.HasPrefix(t.Text, "\n") {
 			sb.WriteByte('\n')
 		}
 		sb.WriteString(t.Text)
