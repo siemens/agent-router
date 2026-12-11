@@ -446,6 +446,12 @@ func (u *upstreamProcessor[ReqT, RespT, RespChunkT, EndpointSpecT]) ProcessReque
 		u.requestHeaders[h.Header.Key] = string(h.Header.RawValue)
 	}
 
+	if u.bedrockOpenAI && wantBodyReplace {
+		if body := normalizeBedrockThinking(bodyMutation.GetBody(), u.requestHeaders[":path"]); body != nil {
+			bodyMutation.Mutation = &extprocv3.BodyMutation_Body{Body: body}
+		}
+	}
+
 	// x-ai-eg-upstream-host is an internal, controller-derived value consumed by backend auth handlers
 	// (e.g. the AWS handler, via the upstream-host metadata attribute). Strip any copy — including one a
 	// downstream client spoofed — so it never egresses to the upstream provider.
