@@ -478,11 +478,67 @@ data: {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_toke
 	]}`, body)
 }
 
+func TestResponsesBridge_NamespacedToolAliases(t *testing.T) {
+	t.Run("long name", func(t *testing.T) {
+		prefix := strings.Repeat("workspace_", 9)
+		alias := roundTripNamespacedTool(t, prefix+".read", prefix+".write")
+		require.Regexp(t, `^[a-zA-Z0-9_-]{64}$`, alias)
+	})
+	t.Run("short name with invalid character", func(t *testing.T) {
+		alias := roundTripNamespacedTool(t, "a.b", "a_b")
+		require.Regexp(t, `^mcp__codex_apps__a_b_[0-9a-f]{16}$`, alias)
+	})
+}
+
+func roundTripNamespacedTool(t *testing.T, original, other string) string {
+	t.Helper()
+	const namespace = "mcp__codex_apps__"
+	request := fmt.Sprintf(`{
+		"tools":[{"type":"namespace","name":%q,"tools":[
+			{"name":"read","parameters":{"type":"object"}},
+			{"type":"function","name":%q,"parameters":{"type":"object"}},
+			{"type":"function","name":%q,"parameters":{"type":"object"}}
+		]}],
+		"input":[{"type":"function_call","call_id":"old_call","namespace":%q,"name":%q,"arguments":"{}"},
+			{"type":"function_call_output","call_id":"old_call","output":"ok"}]
+	}`, namespace, original, other, namespace, original)
+	var req openai.ResponseRequest
+	require.NoError(t, json.Unmarshal([]byte(request), &req))
+	tr := newResponsesChatCompletionTestTranslator()
+	_, body, err := tr.RequestBody(nil, &req, false)
+	require.NoError(t, err)
+	var chat openai.ChatCompletionRequest
+	require.NoError(t, json.Unmarshal(body, &chat))
+	require.Len(t, chat.Tools, 3)
+	require.Equal(t, openai.ToolTypeFunction, chat.Tools[0].Type)
+	require.Equal(t, "mcp__codex_apps__read", chat.Tools[0].Function.Name)
+	name := chat.Tools[1].Function.Name
+	require.NotEqual(t, name, chat.Tools[2].Function.Name)
+	require.Equal(t, name, chat.Messages[0].OfAssistant.ToolCalls[0].Function.Name)
+
+	upstream := fmt.Sprintf(`{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"type":"function","id":"new_call","function":{"name":%q,"arguments":"{}"}}]}}]}`, name)
+	_, body, _, _, err = tr.ResponseBody(nil, strings.NewReader(upstream), true, nil)
+	require.NoError(t, err)
+	var resp openai.Response
+	require.NoError(t, json.Unmarshal(body, &resp))
+	require.Len(t, resp.Output, 1)
+	call := resp.Output[0].OfFunctionCall
+	require.NotNil(t, call)
+	require.Equal(t, namespace, call.Namespace)
+	require.Equal(t, original, call.Name)
+	return name
+}
+
 func TestResponsesBridge_CustomToolArguments(t *testing.T) {
-	for _, tc := range []struct{ arguments, want string }{
-		{`{"input":"text"}`, "text"},
-		{`{"input":42}`, ""},
-		{`{}`, ""},
+	for _, tc := range []struct {
+		arguments, want string
+		malformed       bool
+	}{
+		{`{"input":"text"}`, "text", false},
+		{`{"input":""}`, "", false},
+		{`{"input":42}`, "", true},
+		{`{}`, "", true},
+		{`{"input":`, "", true},
 	} {
 		t.Run(tc.arguments, func(t *testing.T) {
 			var req openai.ResponseRequest
@@ -493,13 +549,16 @@ func TestResponsesBridge_CustomToolArguments(t *testing.T) {
 			requireJSONFields(t, `{"tool_choice":{"type":"function","function":{"name":"freeform"}}}`, body)
 			upstream := fmt.Sprintf(`{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"type":"function","id":"call_1","function":{"name":"freeform","arguments":%q}}]}}]}`, tc.arguments)
 			_, response, _, _, err := tr.ResponseBody(nil, strings.NewReader(upstream), true, nil)
-			if tc.want == "" {
-				require.ErrorContains(t, err, "arguments must contain a string input")
-				return
-			}
 			require.NoError(t, err)
 			var resp openai.Response
 			require.NoError(t, json.Unmarshal(response, &resp))
+			if tc.malformed {
+				require.Equal(t, "failed", resp.Status)
+				require.Equal(t, "server_error", resp.Error.Code)
+				require.Contains(t, resp.Error.Message, "arguments must contain a string input")
+				require.Empty(t, resp.Output)
+				return
+			}
 			require.Len(t, resp.Output, 1)
 			require.NotNil(t, resp.Output[0].OfCustomToolCall)
 			require.Equal(t, tc.want, resp.Output[0].OfCustomToolCall.Input)
@@ -558,7 +617,8 @@ func TestResponsesBridge_InvalidToolRequests(t *testing.T) {
 		{"duplicate custom tool", `{"tools":[{"type":"function","name":"lookup"},{"type":"custom","name":"lookup"}]}`, `duplicate translated tool name "lookup"`},
 		{"unnamed custom tool", `{"tools":[{"type":"custom"}]}`, "a custom tool must have a name"},
 		{"unnamed namespace", `{"tools":[{"type":"namespace","tools":[{"type":"function","name":"lookup"}]}]}`, "a namespace must have a name"},
-		{"long translated name", `{"tools":[{"type":"namespace","name":"workspace","tools":[{"type":"function","name":"lookup_workspace_customer_invoices_by_billing_account_region"}]}]}`, "exceeds 64 characters"},
+		{"unknown namespace member", `{"tools":[{"type":"namespace","name":"workspace","tools":[{"type":"unknown","name":"lookup"}]}]}`, "must contain eager function tools"},
+		{"deferred namespace member", `{"tools":[{"type":"namespace","name":"workspace","tools":[{"name":"lookup","defer_loading":true}]}]}`, "must contain eager function tools"},
 		{"non-object parameters", `{"tools":[{"type":"namespace","name":"workspace","tools":[{"type":"function","name":"lookup","parameters":[]}]}]}`, `parameters for tool "workspace__lookup" must be an object`},
 		{"deep namespace schema", `{"tools":[{"type":"namespace","name":"workspace","tools":[{"type":"function","name":"lookup","parameters":` + strings.Repeat(`{"items":`, 101) + `{}` + strings.Repeat(`}`, 101) + `}]}]}`, "invalid function parameters"},
 		{"image tool output", `{"input":[{"type":"custom_tool_call_output","call_id":"call_1","output":[{"type":"input_image","image_url":"https://example.com/image.png","detail":"auto"}]}]}`, "only text custom tool outputs are supported"},
@@ -597,7 +657,6 @@ func TestResponsesBridge_InvalidStreamedTools(t *testing.T) {
 		{"missing name", `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`, "missing tool name"},
 		{"changed name", `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"freeform"}}]}}]}
 data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"other","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`, `tool name changed from "freeform" to "other"`},
-		{"invalid custom input", `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"freeform","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`, "arguments must contain a string input"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var req openai.ResponseRequest
@@ -611,6 +670,33 @@ data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"other",
 			require.NotContains(t, string(body), "event: response.completed")
 		})
 	}
+}
+
+func TestResponsesBridge_MalformedStreamedCustomTool(t *testing.T) {
+	var req openai.ResponseRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"stream":true,"tools":[{"type":"custom","name":"freeform"}]}`), &req))
+	tr := newResponsesChatCompletionTestTranslator()
+	_, _, err := tr.RequestBody(nil, &req, false)
+	require.NoError(t, err)
+	const finish = `data: {"id":"chat_1","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"freeform","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`
+	span := &responsesRecordingSpan{}
+	_, body, _, _, err := tr.ResponseBody(nil, strings.NewReader(finish+"\n\n"), false, span)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "event: response.output_item.done")
+	require.NotContains(t, string(body), "event: response.custom_tool_call_input.")
+	const usage = `data: {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11}}`
+	_, body, _, _, err = tr.ResponseBody(nil, strings.NewReader(usage+"\n\n"), true, span)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "event: response.completed")
+	require.Equal(t, 1, strings.Count(string(body), "event: response.failed"))
+	failed := span.events[len(span.events)-1].OfResponseFailed
+	require.NotNil(t, failed)
+	require.Equal(t, "failed", failed.Response.Status)
+	require.Equal(t, "server_error", failed.Response.Error.Code)
+	require.Contains(t, failed.Response.Error.Message, "arguments must contain a string input")
+	require.Empty(t, failed.Response.Output)
+	require.NotNil(t, failed.Response.Usage)
+	require.EqualValues(t, 11, failed.Response.Usage.TotalTokens)
 }
 
 func TestResponsesBridge_SkipsUnsupportedHistory(t *testing.T) {
