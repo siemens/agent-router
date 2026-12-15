@@ -457,6 +457,7 @@ func (u *upstreamProcessor[ReqT, RespT, RespChunkT, EndpointSpecT]) ProcessReque
 	if u.developerRoleAsSystem {
 		body := bodyMutation.GetBody()
 		if !wantBodyReplace {
+			// Replacing the captured body can overwrite changes made by an earlier ext_proc filter.
 			body = u.parent.originalRequestBodyRaw
 		}
 		if mapped := mapDeveloperRoles(body, u.requestHeaders[":path"]); mapped != nil {

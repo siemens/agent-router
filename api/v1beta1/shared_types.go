@@ -60,7 +60,10 @@ type VersionedAPISchema struct {
 	// +optional
 	ResponsesTranslation string `json:"responsesTranslation,omitempty"`
 
-	// DeveloperRoleAsSystem maps developer messages to system messages on outgoing Chat Completions requests.
+	// DeveloperRoleAsSystem maps leading developer messages to system messages on outgoing /chat/completions paths.
+	// Later developer messages become user reminders after any pending tool results.
+	// This includes direct requests, Responses translated with responsesTranslation: ChatCompletions,
+	// and Messages translated to Chat Completions. Native Responses are unaffected.
 	// +optional
 	DeveloperRoleAsSystem bool `json:"developerRoleAsSystem,omitempty"`
 }

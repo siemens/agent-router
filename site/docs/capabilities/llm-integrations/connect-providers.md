@@ -68,6 +68,12 @@ Many providers offer OpenAI-compatible APIs, which allows them to use the OpenAI
 
 `AIServiceBackend` can also filter individual values out of multi-valued request headers with `headerValueFilters`. See [Filtering Anthropic Beta Headers](./anthropic-beta-filtering.md) for when and how to use it with Claude on AWS Bedrock and GCP Vertex AI.
 
+#### Backends without the developer role
+
+Set `schema.developerRoleAsSystem: true` on an `OpenAI`, `AWSOpenAI`, or `AzureOpenAI` backend that rejects the `developer` role. This works for direct `POST /v1/chat/completions` calls without setting `responsesTranslation`. It also applies to Responses and Messages translated to Chat Completions. Native Responses are unaffected.
+
+Leading developer messages become system messages. Some backends reject system messages after assistant or tool messages. To keep the completed prompt prefix intact, later developer instructions become `user` messages wrapped in `<system-reminder>` tags after any pending tool results. These reminders have user priority, not system priority.
+
 #### Responses Through Chat Completions
 
 For `OpenAI`, `AWSOpenAI`, or `AzureOpenAI` backends that only support Chat Completions, set `schema.responsesTranslation` to `ChatCompletions`:
@@ -89,8 +95,6 @@ spec:
 ```
 
 Clients continue calling `POST /v1/responses`. Agent Router converts requests to the backend's Chat Completions API and converts responses back, including streaming events and function calls. Model overrides, custom OpenAI prefixes, and Azure API versions still use their existing configuration.
-
-If a backend rejects the `developer` role, set `schema.developerRoleAsSystem: true` on that backend. This maps each developer message to a system message in place on outgoing Chat Completions requests, including translated requests. It works independently of `responsesTranslation` and does not affect native Responses.
 
 Leaving `responsesTranslation` unset, or setting it to `Responses`, keeps the native Responses API for these schemas. There is no automatic detection or retry to another API. This setting does not change other incoming endpoints, such as `/v1/chat/completions`.
 

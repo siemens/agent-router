@@ -2756,7 +2756,7 @@ func TestDeveloperRoleAsSystem(t *testing.T) {
 		{"bridge", "/v1/responses", input, responses, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaAzureOpenAI, ResponsesTranslation: "ChatCompletions"}, "system"},
 		{"default bridge", "/v1/responses", input, responses, false, filterapi.VersionedAPISchema{Name: filterapi.APISchemaAWSOpenAI, ResponsesTranslation: "ChatCompletions"}, "developer"},
 		{"native", "/v1/responses", input, responses, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaOpenAI}, ""},
-		{"messages", "/v1/messages", `{"model":"alias","system":"First","max_tokens":16,"messages":[{"role":"user","content":"Hello"}]}`, messages, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaAWSOpenAI}, "system"},
+		{"Messages preserves existing system role", "/v1/messages", `{"model":"alias","system":"First","max_tokens":16,"messages":[{"role":"user","content":"Hello"}]}`, messages, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaAWSOpenAI}, "system"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &filterapi.RuntimeConfig{}
@@ -2783,11 +2783,37 @@ func TestDeveloperRoleAsSystem(t *testing.T) {
 				return
 			}
 			out := result.GetBodyMutation().GetBody()
-			require.Equal(t, out, auth.body)
+			require.Equal(t, auth.body, out)
 			require.Equal(t, tc.wantRole, gjson.GetBytes(out, "messages.0.role").Str)
 			if tc.body == direct {
-				require.JSONEq(t, `{"model":"alias","messages":[{"role":"system","content":"First"},{"role":"user","content":"developer"},{"role":"system","content":"Last"}],"extra":{"role":"developer"}}`, string(out))
+				require.JSONEq(t, `{"model":"alias","messages":[{"role":"system","content":"First"},{"role":"user","content":"developer"},{"role":"user","content":"<system-reminder>\nLast\n</system-reminder>"}],"extra":{"role":"developer"}}`, string(out))
+
+				retry, err := chat(cfg, map[string]string{":path": tc.path, ":method": "POST"}, slog.Default(), true, false)
+				require.NoError(t, err)
+				fallback := &filterapi.RuntimeBackend{Backend: &filterapi.Backend{Name: "fallback", Schema: tc.schema}}
+				require.NoError(t, retry.SetBackend(t.Context(), fallback, "route", router))
+				resp, err = retry.ProcessRequestHeaders(t.Context(), nil)
+				require.NoError(t, err)
+				require.JSONEq(t, direct, string(resp.GetRequestHeaders().GetResponse().GetBodyMutation().GetBody()))
 			}
 		})
 	}
+}
+
+func TestDeveloperRemindersPreserveToolHistory(t *testing.T) {
+	const prefix = `{"model":"alias","messages":[{"role":"system","content":"Rules"},{"role":"developer","content":"First"},{"role":"user","content":"Read"},{"role":"assistant","tool_calls":[{"id":"a"},{"id":"b"}]}`
+	const first = `,{"role":"tool","tool_call_id":"a","content":"A"}`
+	const second = `,{"role":"tool","tool_call_id":"b","content":"B"}`
+	const reminder = `,{"role":"developer","content":[{"type":"text","text":"New "},{"type":"text","text":"rules"}]}`
+	const update = `,{"content":"Write \"now\"","role":"develop\u0065r"}`
+	const path = "/custom/chat/completions?api-version=1"
+	completed := mapDeveloperRoles([]byte(prefix+first+second+`]}`), path)
+	resumed := mapDeveloperRoles([]byte(prefix+reminder+first+update+second+`,{"role":"user","content":"Edit"}]}`), path)
+	require.NotEmpty(t, completed)
+	require.True(t, bytes.HasPrefix(resumed, bytes.TrimSuffix(completed, []byte(`]}`))))
+	messages := gjson.GetBytes(resumed, "messages").Array()
+	require.Len(t, messages, 9)
+	require.JSONEq(t, `{"role":"user","content":[{"type":"text","text":"<system-reminder>\nNew "},{"type":"text","text":"rules\n</system-reminder>"}]}`, messages[6].Raw)
+	require.JSONEq(t, `{"role":"user","content":"<system-reminder>\nWrite \"now\"\n</system-reminder>"}`, messages[7].Raw)
+	require.JSONEq(t, `{"role":"user","content":"Edit"}`, messages[8].Raw)
 }

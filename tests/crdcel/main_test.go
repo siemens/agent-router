@@ -183,6 +183,36 @@ func TestAIServiceBackendResponsesTranslation(t *testing.T) {
 	}
 }
 
+func TestAIServiceBackendDeveloperRoleAsSystem(t *testing.T) {
+	c, _, _ := testsinternal.NewEnvTest(t)
+	data, err := testdata.ReadFile("testdata/aiservicebackends/basic.yaml")
+	require.NoError(t, err)
+	for _, version := range []string{"v1alpha1", "v1beta1"} {
+		for _, name := range []string{"OpenAI", "AWSOpenAI", "AzureOpenAI", "AWSAnthropic", "GCPVertexAI"} {
+			t.Run(version+"/"+name, func(t *testing.T) {
+				for _, enabled := range []bool{false, true} {
+					var resource unstructured.Unstructured
+					require.NoError(t, yaml.UnmarshalStrict(data, &resource.Object))
+					resource.SetAPIVersion("aigateway.envoyproxy.io/" + version)
+					require.NoError(t, unstructured.SetNestedField(resource.Object, name, "spec", "schema", "name"))
+					require.NoError(t, unstructured.SetNestedField(resource.Object, enabled, "spec", "schema", "developerRoleAsSystem"))
+					err := c.Create(t.Context(), &resource)
+					if enabled && (name == "AWSAnthropic" || name == "GCPVertexAI") {
+						require.ErrorContains(t, err, "developerRoleAsSystem is only supported")
+						continue
+					}
+					require.NoError(t, err)
+					got, found, err := unstructured.NestedBool(resource.Object, "spec", "schema", "developerRoleAsSystem")
+					require.NoError(t, err)
+					require.True(t, found)
+					require.Equal(t, enabled, got)
+					require.NoError(t, c.Delete(t.Context(), &resource))
+				}
+			})
+		}
+	}
+}
+
 func TestGatewayConfigs(t *testing.T) {
 	c, _, _ := testsinternal.NewEnvTest(t)
 	ctx := t.Context()

@@ -212,8 +212,9 @@ spec:
                   Envoy that this AIServiceBackend can accept as incoming requests.
                 properties:
                   developerRoleAsSystem:
-                    description: DeveloperRoleAsSystem maps developer messages to
-                      system messages on outgoing Chat Completions requests.
+                    description: |-
+                      DeveloperRoleAsSystem maps leading developer messages to system messages on outgoing /chat/completions paths.
+                      Later developer messages become user reminders after any pending tool results.
                     type: boolean
                   name:
                     description: Name is the name of the API schema of the AIGatewayRoute
@@ -565,8 +566,9 @@ spec:
                   Envoy that this AIServiceBackend can accept as incoming requests.
                 properties:
                   developerRoleAsSystem:
-                    description: DeveloperRoleAsSystem maps developer messages to
-                      system messages on outgoing Chat Completions requests.
+                    description: |-
+                      DeveloperRoleAsSystem maps leading developer messages to system messages on outgoing /chat/completions paths.
+                      Later developer messages become user reminders after any pending tool results.
                     type: boolean
                   name:
                     description: Name is the name of the API schema of the AIGatewayRoute

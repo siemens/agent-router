@@ -2709,7 +2709,7 @@ the ai-gateway, but by the vendor via proper versioning.
   name="developerRoleAsSystem"
   type="boolean"
   required="false"
-  description="DeveloperRoleAsSystem maps developer messages to system messages on outgoing Chat Completions requests."
+  description="DeveloperRoleAsSystem maps leading developer messages to system messages on outgoing /chat/completions paths.<br />Later developer messages become user reminders after any pending tool results.<br />This includes direct requests, Responses translated with responsesTranslation: ChatCompletions,<br />and Messages translated to Chat Completions. Native Responses are unaffected."
 />
 
 
@@ -5501,7 +5501,7 @@ the ai-gateway, but by the vendor via proper versioning.
   name="developerRoleAsSystem"
   type="boolean"
   required="false"
-  description="DeveloperRoleAsSystem maps developer messages to system messages on outgoing Chat Completions requests."
+  description="DeveloperRoleAsSystem maps leading developer messages to system messages on outgoing /chat/completions paths.<br />Later developer messages become user reminders after any pending tool results.<br />This includes direct requests, Responses translated with responsesTranslation: ChatCompletions,<br />and Messages translated to Chat Completions. Native Responses are unaffected."
 />
 
 
