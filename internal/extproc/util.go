@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 
 	"github.com/andybalholm/brotli"
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	"github.com/tidwall/gjson"
 
 	"github.com/envoyproxy/ai-gateway/internal/bodymutator"
 	"github.com/envoyproxy/ai-gateway/internal/internalapi"
@@ -166,4 +168,31 @@ func (c *headerMutationCarrier) Set(key, value string) {
 // Keys implements the same method as defined on propagation.TextMapCarrier.
 func (c *headerMutationCarrier) Keys() []string {
 	panic("unexpected as this carrier is write-only for injection")
+}
+
+// mapDeveloperRoles preserves the original body for retries and returns nil for passthrough requests.
+func mapDeveloperRoles(body []byte, path string) []byte {
+	path, _, _ = strings.Cut(path, "?")
+	if !strings.HasSuffix(path, "/chat/completions") {
+		return nil
+	}
+	messages := gjson.GetBytes(body, "messages")
+	if !messages.IsArray() {
+		return nil
+	}
+	var mapped []byte
+	end := 0
+	messages.ForEach(func(_, message gjson.Result) bool {
+		role := message.Get("role")
+		if role.Str == "developer" {
+			mapped = append(mapped, body[end:role.Index]...)
+			mapped = append(mapped, `"system"`...)
+			end = role.Index + len(role.Raw)
+		}
+		return true
+	})
+	if mapped == nil {
+		return nil
+	}
+	return append(mapped, body[end:]...)
 }

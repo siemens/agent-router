@@ -24,6 +24,7 @@ import (
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/google/cel-go/cel"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -2732,6 +2733,61 @@ func Test_createUserFacingErrorResponse(t *testing.T) {
 				"content-length": strconv.Itoa(len(imm.Body)),
 			}, headers)
 			require.JSONEq(t, fmt.Sprintf(`{"type":"error","error":{"type":"BadRequest","code":"%d","message":"temperature \"bad\" at 20°C ☃"}}`, statusCode), string(imm.Body))
+		})
+	}
+}
+
+func TestDeveloperRoleAsSystem(t *testing.T) {
+	chat := NewFactory(&mockMetricsFactory{}, tracingapi.NoopChatCompletionTracer{}, endpointspec.ChatCompletionsEndpointSpec{})
+	responses := NewFactory(&mockMetricsFactory{}, tracingapi.NoopResponsesTracer{}, endpointspec.ResponsesEndpointSpec{})
+	messages := NewFactory(&mockMetricsFactory{}, tracingapi.NoopMessageTracer{}, endpointspec.MessagesEndpointSpec{})
+	const direct = `{"model":"alias","messages":[{"role":"developer","content":"First"},{"role":"user","content":"developer"},{"role":"developer","content":"Last"}],"extra":{"role":"developer"}}`
+	const input = `{"model":"alias","input":[{"role":"developer","content":"First"},{"role":"user","content":"Hello"}]}`
+	for _, tc := range []struct {
+		name, path, body string
+		factory          ProcessorFactory
+		enabled          bool
+		schema           filterapi.VersionedAPISchema
+		wantRole         string
+	}{
+		{"direct", "/v1/chat/completions", direct, chat, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaOpenAI}, "system"},
+		{"disabled", "/v1/chat/completions", direct, chat, false, filterapi.VersionedAPISchema{Name: filterapi.APISchemaOpenAI}, ""},
+		{"no developer", "/v1/chat/completions", `{"model":"alias","messages":[{"role":"user","content":"developer"}]}`, chat, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaOpenAI}, ""},
+		{"bridge", "/v1/responses", input, responses, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaAzureOpenAI, ResponsesTranslation: "ChatCompletions"}, "system"},
+		{"default bridge", "/v1/responses", input, responses, false, filterapi.VersionedAPISchema{Name: filterapi.APISchemaAWSOpenAI, ResponsesTranslation: "ChatCompletions"}, "developer"},
+		{"native", "/v1/responses", input, responses, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaOpenAI}, ""},
+		{"messages", "/v1/messages", `{"model":"alias","system":"First","max_tokens":16,"messages":[{"role":"user","content":"Hello"}]}`, messages, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaAWSOpenAI}, "system"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &filterapi.RuntimeConfig{}
+			headers := map[string]string{":path": tc.path, ":method": "POST", "content-type": "application/json"}
+			router, err := tc.factory(cfg, headers, slog.Default(), false, false)
+			require.NoError(t, err)
+			raw := []byte(tc.body)
+			resp, err := router.ProcessRequestBody(t.Context(), &extprocv3.HttpBody{Body: raw, EndOfStream: true})
+			require.NoError(t, err)
+			require.Nil(t, resp.GetImmediateResponse())
+			upstream, err := tc.factory(cfg, map[string]string{":path": tc.path, ":method": "POST"}, slog.Default(), true, false)
+			require.NoError(t, err)
+			auth := &recordingBedrockAuth{}
+			backend := &filterapi.RuntimeBackend{Handler: auth, Backend: &filterapi.Backend{Name: "upstream", Schema: tc.schema, DeveloperRoleAsSystem: tc.enabled}}
+			require.NoError(t, upstream.SetBackend(t.Context(), backend, "route", router))
+			resp, err = upstream.ProcessRequestHeaders(t.Context(), nil)
+			require.NoError(t, err)
+			result := resp.GetRequestHeaders().GetResponse()
+			require.NotNil(t, result)
+			require.Equal(t, tc.body, string(raw))
+			if tc.wantRole == "" {
+				require.Equal(t, extprocv3.CommonResponse_CONTINUE, result.Status)
+				require.Nil(t, result.BodyMutation)
+				return
+			}
+			out := result.GetBodyMutation().GetBody()
+			require.Equal(t, out, auth.body)
+			require.Equal(t, tc.wantRole, gjson.GetBytes(out, "messages.0.role").Str)
+			if tc.body == direct {
+				require.JSONEq(t, `{"model":"alias","messages":[{"role":"system","content":"First"},{"role":"user","content":"developer"},{"role":"system","content":"Last"}],"extra":{"role":"developer"}}`, string(out))
+			}
 		})
 	}
 }

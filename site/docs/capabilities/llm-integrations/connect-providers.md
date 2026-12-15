@@ -90,7 +90,9 @@ spec:
 
 Clients continue calling `POST /v1/responses`. Agent Router converts requests to the backend's Chat Completions API and converts responses back, including streaming events and function calls. Model overrides, custom OpenAI prefixes, and Azure API versions still use their existing configuration.
 
-Leaving this field unset, or setting it to `Responses`, keeps the native Responses API for these schemas. There is no automatic detection or retry to another API. This setting does not change other incoming endpoints, such as `/v1/chat/completions`.
+If a backend rejects the `developer` role, set `schema.developerRoleAsSystem: true` on that backend. This maps each developer message to a system message in place on outgoing Chat Completions requests, including translated requests. It works independently of `responsesTranslation` and does not affect native Responses.
+
+Leaving `responsesTranslation` unset, or setting it to `Responses`, keeps the native Responses API for these schemas. There is no automatic detection or retry to another API. This setting does not change other incoming endpoints, such as `/v1/chat/completions`.
 
 Leave `responsesTranslation` unset for `AWSAnthropic`, `GCPVertexAI`, and `GCPAnthropic`. These schemas always use the bridge and reject explicit values, including `Responses`, because they have no native Responses API.
 
