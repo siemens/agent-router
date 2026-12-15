@@ -450,6 +450,7 @@ func TestGatewayController_reconcileFilterConfigSecret(t *testing.T) {
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: "apple", Namespace: gwNamespace},
 			Spec: aigv1b1.AIServiceBackendSpec{
+				APISchema:  aigv1b1.VersionedAPISchema{Name: aigv1b1.APISchemaOpenAI, DeveloperRoleAsSystem: true},
 				BackendRef: gwapiv1.BackendObjectReference{Name: "some-backend1", Namespace: ptr.To[gwapiv1.Namespace](gwNamespace)},
 				HeaderMutation: &aigv1b1.HTTPHeaderMutation{Set: []gwapiv1.HTTPHeader{
 					// Header name should be normalized to lowercase in the filter config.
@@ -555,6 +556,9 @@ func TestGatewayController_reconcileFilterConfigSecret(t *testing.T) {
 		require.Len(t, fc.Models, 1)
 		require.Equal(t, "mymodel", fc.Models[0].Name)
 
+		require.Len(t, fc.Backends, 2)
+		require.True(t, fc.Backends[0].DeveloperRoleAsSystem)
+		require.False(t, fc.Backends[1].DeveloperRoleAsSystem)
 		require.Len(t, fc.Backends[0].HeaderMutation.Set, 1)
 		require.Len(t, fc.Backends[0].HeaderMutation.Remove, 1)
 		require.Equal(t, "x-foo", fc.Backends[0].HeaderMutation.Set[0].Name)

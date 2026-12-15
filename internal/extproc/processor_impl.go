@@ -130,6 +130,7 @@ type (
 		backendName              string
 		aiServiceBackendName     string
 		bedrockOpenAI            bool
+		developerRoleAsSystem    bool
 		routeName                string
 		handler                  filterapi.BackendAuthHandler
 		// unsupportedBackendErr is set by SetBackend and answered as a 422 in ProcessRequestHeaders.
@@ -451,6 +452,18 @@ func (u *upstreamProcessor[ReqT, RespT, RespChunkT, EndpointSpecT]) ProcessReque
 
 	for _, h := range headerMutation.SetHeaders {
 		u.requestHeaders[h.Header.Key] = string(h.Header.RawValue)
+	}
+
+	if u.developerRoleAsSystem {
+		body := bodyMutation.GetBody()
+		if !wantBodyReplace {
+			// Replacing the captured body can overwrite changes made by an earlier ext_proc filter.
+			body = u.parent.originalRequestBodyRaw
+		}
+		if mapped := mapDeveloperRoles(body, u.requestHeaders[":path"]); mapped != nil {
+			bodyMutation.Mutation = &extprocv3.BodyMutation_Body{Body: mapped}
+			wantBodyReplace = true
+		}
 	}
 
 	if u.bedrockOpenAI && wantBodyReplace {
@@ -799,6 +812,7 @@ func (u *upstreamProcessor[ReqT, RespT, RespChunkT, EndpointSpecT]) SetBackend(c
 	u.aiServiceBackendName = resolveAIServiceBackendName(
 		backend.Backend.AIServiceBackendName, u.backendName,
 	)
+	u.developerRoleAsSystem = backend.Backend.DeveloperRoleAsSystem
 	u.bedrockOpenAI = isBedrockOpenAIBackend(backend.Backend.Schema.Name, u.requestHeaders[internalapi.UpstreamHostHeader])
 	u.routeName = routeName
 	u.handler = backend.Handler

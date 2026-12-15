@@ -24,6 +24,7 @@ import (
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/google/cel-go/cel"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -2734,4 +2735,85 @@ func Test_createUserFacingErrorResponse(t *testing.T) {
 			require.JSONEq(t, fmt.Sprintf(`{"type":"error","error":{"type":"BadRequest","code":"%d","message":"temperature \"bad\" at 20°C ☃"}}`, statusCode), string(imm.Body))
 		})
 	}
+}
+
+func TestDeveloperRoleAsSystem(t *testing.T) {
+	chat := NewFactory(&mockMetricsFactory{}, tracingapi.NoopChatCompletionTracer{}, endpointspec.ChatCompletionsEndpointSpec{})
+	responses := NewFactory(&mockMetricsFactory{}, tracingapi.NoopResponsesTracer{}, endpointspec.ResponsesEndpointSpec{})
+	messages := NewFactory(&mockMetricsFactory{}, tracingapi.NoopMessageTracer{}, endpointspec.MessagesEndpointSpec{})
+	const direct = `{"model":"alias","messages":[{"role":"developer","content":"First"},{"role":"user","content":"developer"},{"role":"developer","content":"Last"}],"extra":{"role":"developer"}}`
+	const input = `{"model":"alias","input":[{"role":"developer","content":"First"},{"role":"user","content":"Hello"}]}`
+	for _, tc := range []struct {
+		name, path, body string
+		factory          ProcessorFactory
+		enabled          bool
+		schema           filterapi.VersionedAPISchema
+		wantRole         string
+	}{
+		{"direct", "/v1/chat/completions", direct, chat, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaOpenAI}, "system"},
+		{"disabled", "/v1/chat/completions", direct, chat, false, filterapi.VersionedAPISchema{Name: filterapi.APISchemaOpenAI}, ""},
+		{"no developer", "/v1/chat/completions", `{"model":"alias","messages":[{"role":"user","content":"developer"}]}`, chat, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaOpenAI}, ""},
+		{"bridge", "/v1/responses", input, responses, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaAzureOpenAI, ResponsesTranslation: "ChatCompletions"}, "system"},
+		{"default bridge", "/v1/responses", input, responses, false, filterapi.VersionedAPISchema{Name: filterapi.APISchemaAWSOpenAI, ResponsesTranslation: "ChatCompletions"}, "developer"},
+		{"native", "/v1/responses", input, responses, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaOpenAI}, ""},
+		{"Messages preserves existing system role", "/v1/messages", `{"model":"alias","system":"First","max_tokens":16,"messages":[{"role":"user","content":"Hello"}]}`, messages, true, filterapi.VersionedAPISchema{Name: filterapi.APISchemaAWSOpenAI}, "system"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &filterapi.RuntimeConfig{}
+			headers := map[string]string{":path": tc.path, ":method": "POST", "content-type": "application/json"}
+			router, err := tc.factory(cfg, headers, slog.Default(), false, false)
+			require.NoError(t, err)
+			raw := []byte(tc.body)
+			resp, err := router.ProcessRequestBody(t.Context(), &extprocv3.HttpBody{Body: raw, EndOfStream: true})
+			require.NoError(t, err)
+			require.Nil(t, resp.GetImmediateResponse())
+			upstream, err := tc.factory(cfg, map[string]string{":path": tc.path, ":method": "POST"}, slog.Default(), true, false)
+			require.NoError(t, err)
+			auth := &recordingBedrockAuth{}
+			backend := &filterapi.RuntimeBackend{Handler: auth, Backend: &filterapi.Backend{Name: "upstream", Schema: tc.schema, DeveloperRoleAsSystem: tc.enabled}}
+			require.NoError(t, upstream.SetBackend(t.Context(), backend, "route", router))
+			resp, err = upstream.ProcessRequestHeaders(t.Context(), nil)
+			require.NoError(t, err)
+			result := resp.GetRequestHeaders().GetResponse()
+			require.NotNil(t, result)
+			require.Equal(t, tc.body, string(raw))
+			if tc.wantRole == "" {
+				require.Equal(t, extprocv3.CommonResponse_CONTINUE, result.Status)
+				require.Nil(t, result.BodyMutation)
+				return
+			}
+			out := result.GetBodyMutation().GetBody()
+			require.Equal(t, auth.body, out)
+			require.Equal(t, tc.wantRole, gjson.GetBytes(out, "messages.0.role").Str)
+			if tc.body == direct {
+				require.JSONEq(t, `{"model":"alias","messages":[{"role":"system","content":"First"},{"role":"user","content":"developer"},{"role":"user","content":"<system-reminder>\nLast\n</system-reminder>"}],"extra":{"role":"developer"}}`, string(out))
+
+				retry, err := chat(cfg, map[string]string{":path": tc.path, ":method": "POST"}, slog.Default(), true, false)
+				require.NoError(t, err)
+				fallback := &filterapi.RuntimeBackend{Backend: &filterapi.Backend{Name: "fallback", Schema: tc.schema}}
+				require.NoError(t, retry.SetBackend(t.Context(), fallback, "route", router))
+				resp, err = retry.ProcessRequestHeaders(t.Context(), nil)
+				require.NoError(t, err)
+				require.JSONEq(t, direct, string(resp.GetRequestHeaders().GetResponse().GetBodyMutation().GetBody()))
+			}
+		})
+	}
+}
+
+func TestDeveloperRemindersPreserveToolHistory(t *testing.T) {
+	const prefix = `{"model":"alias","messages":[{"role":"system","content":"Rules"},{"role":"developer","content":"First"},{"role":"user","content":"Read"},{"role":"assistant","tool_calls":[{"id":"a"},{"id":"b"}]}`
+	const first = `,{"role":"tool","tool_call_id":"a","content":"A"}`
+	const second = `,{"role":"tool","tool_call_id":"b","content":"B"}`
+	const reminder = `,{"role":"developer","content":[{"type":"text","text":"New "},{"type":"text","text":"rules"}]}`
+	const update = `,{"content":"Write \"now\"","role":"develop\u0065r"}`
+	const path = "/custom/chat/completions?api-version=1"
+	completed := mapDeveloperRoles([]byte(prefix+first+second+`]}`), path)
+	resumed := mapDeveloperRoles([]byte(prefix+reminder+first+update+second+`,{"role":"user","content":"Edit"}]}`), path)
+	require.NotEmpty(t, completed)
+	require.True(t, bytes.HasPrefix(resumed, bytes.TrimSuffix(completed, []byte(`]}`))))
+	messages := gjson.GetBytes(resumed, "messages").Array()
+	require.Len(t, messages, 9)
+	require.JSONEq(t, `{"role":"user","content":[{"type":"text","text":"<system-reminder>\nNew "},{"type":"text","text":"rules\n</system-reminder>"}]}`, messages[6].Raw)
+	require.JSONEq(t, `{"role":"user","content":"<system-reminder>\nWrite \"now\"\n</system-reminder>"}`, messages[7].Raw)
+	require.JSONEq(t, `{"role":"user","content":"Edit"}`, messages[8].Raw)
 }

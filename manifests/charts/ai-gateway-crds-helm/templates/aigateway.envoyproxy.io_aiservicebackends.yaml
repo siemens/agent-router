@@ -211,6 +211,11 @@ spec:
                   APISchema specifies the API schema of the output format of requests from
                   Envoy that this AIServiceBackend can accept as incoming requests.
                 properties:
+                  developerRoleAsSystem:
+                    description: |-
+                      DeveloperRoleAsSystem maps leading developer messages to system messages on outgoing /chat/completions paths.
+                      Later developer messages become user reminders after any pending tool results.
+                    type: boolean
                   name:
                     description: Name is the name of the API schema of the AIGatewayRoute
                       or AIServiceBackend.
@@ -255,6 +260,10 @@ spec:
                     and AzureOpenAI
                   rule: '!has(self.responsesTranslation) || self.name in [''OpenAI'',
                     ''AWSOpenAI'', ''AzureOpenAI'']'
+                - message: developerRoleAsSystem is only supported for OpenAI, AWSOpenAI,
+                    and AzureOpenAI
+                  rule: '!has(self.developerRoleAsSystem) || !self.developerRoleAsSystem
+                    || self.name in [''OpenAI'', ''AWSOpenAI'', ''AzureOpenAI'']'
             required:
             - backendRef
             - schema
@@ -556,6 +565,11 @@ spec:
                   APISchema specifies the API schema of the output format of requests from
                   Envoy that this AIServiceBackend can accept as incoming requests.
                 properties:
+                  developerRoleAsSystem:
+                    description: |-
+                      DeveloperRoleAsSystem maps leading developer messages to system messages on outgoing /chat/completions paths.
+                      Later developer messages become user reminders after any pending tool results.
+                    type: boolean
                   name:
                     description: Name is the name of the API schema of the AIGatewayRoute
                       or AIServiceBackend.
@@ -600,6 +614,10 @@ spec:
                     and AzureOpenAI
                   rule: '!has(self.responsesTranslation) || self.name in [''OpenAI'',
                     ''AWSOpenAI'', ''AzureOpenAI'']'
+                - message: developerRoleAsSystem is only supported for OpenAI, AWSOpenAI,
+                    and AzureOpenAI
+                  rule: '!has(self.developerRoleAsSystem) || !self.developerRoleAsSystem
+                    || self.name in [''OpenAI'', ''AWSOpenAI'', ''AzureOpenAI'']'
             required:
             - backendRef
             - schema

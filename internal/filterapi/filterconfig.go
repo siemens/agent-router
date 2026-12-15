@@ -231,6 +231,8 @@ type Backend struct {
 	ModelNameOverride    internalapi.ModelNameOverride `json:"modelNameOverride"`
 	// Schema specifies the API schema of the output format of requests from.
 	Schema VersionedAPISchema `json:"schema"`
+	// DeveloperRoleAsSystem maps developer instructions to leading system messages or inline user reminders.
+	DeveloperRoleAsSystem bool `json:"developerRoleAsSystem,omitempty"`
 	// Auth is the authn/z configuration for the backend. Optional.
 	Auth *BackendAuth `json:"auth,omitempty"`
 	// Sensitive Headers to be removed from the request before sending to the backend. Optional.

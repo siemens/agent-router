@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 
 	"github.com/andybalholm/brotli"
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	"github.com/tidwall/gjson"
 
 	"github.com/envoyproxy/ai-gateway/internal/bodymutator"
 	"github.com/envoyproxy/ai-gateway/internal/internalapi"
@@ -166,4 +168,72 @@ func (c *headerMutationCarrier) Set(key, value string) {
 // Keys implements the same method as defined on propagation.TextMapCarrier.
 func (c *headerMutationCarrier) Keys() []string {
 	panic("unexpected as this carrier is write-only for injection")
+}
+
+// mapDeveloperRoles preserves the original body for retries and returns nil for passthrough requests.
+func mapDeveloperRoles(body []byte, path string) []byte {
+	path, _, _ = strings.Cut(path, "?")
+	if !strings.HasSuffix(path, "/chat/completions") {
+		return nil
+	}
+	messages := gjson.GetBytes(body, "messages")
+	if !messages.IsArray() {
+		return nil
+	}
+	items := messages.Array()
+	leading, changed := true, false
+	mapped := make([]string, 0, len(items))
+	var reminders []string
+	for _, msg := range items {
+		role := msg.Get("role")
+		if role.Str == "developer" {
+			changed = true
+			start := role.Index - msg.Index
+			before, after := msg.Raw[:start], msg.Raw[start+len(role.Raw):]
+			if leading {
+				mapped = append(mapped, before+`"system"`+after)
+			} else {
+				reminders = append(reminders, wrapDeveloperReminder(before+`"user"`+after))
+			}
+			continue
+		}
+		leading = leading && role.Str == "system"
+		// Keep tool results next to their assistant call, even with reminders between results.
+		if role.Str != "tool" {
+			mapped = append(mapped, reminders...)
+			reminders = nil
+		}
+		mapped = append(mapped, msg.Raw)
+	}
+	if !changed {
+		return nil
+	}
+	mapped = append(mapped, reminders...)
+	// Keep separators and unrelated fields byte-for-byte, including provider extensions.
+	out := make([]byte, 0, len(body))
+	end := 0
+	for i, msg := range items {
+		out = append(out, body[end:msg.Index]...)
+		out = append(out, mapped[i]...)
+		end = msg.Index + len(msg.Raw)
+	}
+	return append(out, body[end:]...)
+}
+
+// Match the Anthropic translator's inline reminders without changing the completed prompt prefix.
+func wrapDeveloperReminder(message string) string {
+	content := gjson.Get(message, "content")
+	first, last := content, content
+	if content.IsArray() {
+		parts := content.Array()
+		if len(parts) == 0 {
+			return message
+		}
+		first, last = parts[0].Get("text"), parts[len(parts)-1].Get("text")
+	}
+	if first.Type != gjson.String || last.Type != gjson.String {
+		return message
+	}
+	start, end := first.Index+1, last.Index+len(last.Raw)-1
+	return message[:start] + `<system-reminder>\n` + message[start:end] + `\n</system-reminder>` + message[end:]
 }

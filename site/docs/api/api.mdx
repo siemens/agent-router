@@ -2705,6 +2705,11 @@ the ai-gateway, but by the vendor via proper versioning.
   type="string"
   required="false"
   description="ResponsesTranslation selects the backend API for incoming Responses requests on AIServiceBackend.<br />Only OpenAI, AWSOpenAI and AzureOpenAI support this selection, defaulting to Responses.<br />Set ChatCompletions to use their Chat Completions API instead.<br />Leave unset for AWSAnthropic, GCPVertexAI and GCPAnthropic, which always use the bridge."
+/><ApiField
+  name="developerRoleAsSystem"
+  type="boolean"
+  required="false"
+  description="DeveloperRoleAsSystem maps leading developer messages to system messages on outgoing /chat/completions paths.<br />Later developer messages become user reminders after any pending tool results.<br />This includes direct requests, Responses translated with responsesTranslation: ChatCompletions,<br />and Messages translated to Chat Completions. Native Responses are unaffected."
 />
 
 
@@ -5492,6 +5497,11 @@ the ai-gateway, but by the vendor via proper versioning.
   type="string"
   required="false"
   description="ResponsesTranslation selects the backend API for incoming Responses requests on AIServiceBackend.<br />Only OpenAI, AWSOpenAI and AzureOpenAI support this selection, defaulting to Responses.<br />Set ChatCompletions to use their Chat Completions API instead.<br />Leave unset for AWSAnthropic, GCPVertexAI and GCPAnthropic, which always use the bridge."
+/><ApiField
+  name="developerRoleAsSystem"
+  type="boolean"
+  required="false"
+  description="DeveloperRoleAsSystem maps leading developer messages to system messages on outgoing /chat/completions paths.<br />Later developer messages become user reminders after any pending tool results.<br />This includes direct requests, Responses translated with responsesTranslation: ChatCompletions,<br />and Messages translated to Chat Completions. Native Responses are unaffected."
 />
 
 

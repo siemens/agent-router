@@ -17,6 +17,7 @@ import (
 // Note that this is vendor specific, and the stability of the API schema is not guaranteed by
 // the ai-gateway, but by the vendor via proper versioning.
 // +kubebuilder:validation:XValidation:rule="!has(self.responsesTranslation) || self.name in ['OpenAI', 'AWSOpenAI', 'AzureOpenAI']",message="responsesTranslation is only supported for OpenAI, AWSOpenAI, and AzureOpenAI"
+// +kubebuilder:validation:XValidation:rule="!has(self.developerRoleAsSystem) || !self.developerRoleAsSystem || self.name in ['OpenAI', 'AWSOpenAI', 'AzureOpenAI']",message="developerRoleAsSystem is only supported for OpenAI, AWSOpenAI, and AzureOpenAI"
 type VersionedAPISchema struct {
 	// Name is the name of the API schema of the AIGatewayRoute or AIServiceBackend.
 	//
@@ -58,6 +59,13 @@ type VersionedAPISchema struct {
 	// +kubebuilder:validation:Enum=Responses;ChatCompletions
 	// +optional
 	ResponsesTranslation string `json:"responsesTranslation,omitempty"`
+
+	// DeveloperRoleAsSystem maps leading developer messages to system messages on outgoing /chat/completions paths.
+	// Later developer messages become user reminders after any pending tool results.
+	// This includes direct requests, Responses translated with responsesTranslation: ChatCompletions,
+	// and Messages translated to Chat Completions. Native Responses are unaffected.
+	// +optional
+	DeveloperRoleAsSystem bool `json:"developerRoleAsSystem,omitempty"`
 }
 
 // APISchema defines the API schema.
